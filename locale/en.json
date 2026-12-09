@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Voice timbre",
+    "description": "Reads assistant replies aloud through cloud speech synthesis and switches the timbre preset."
+  }
+}

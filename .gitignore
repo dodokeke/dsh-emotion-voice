@@ -1,0 +1,10 @@
+node_modules/
+*.key
+.key
+*.log
+songs/
+sing/
+.DS_Store
+Thumbs.db
+*.mp3
+!locale/*.json
