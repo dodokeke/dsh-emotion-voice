@@ -1,6 +1,6 @@
 # dsh-voice-studio
 
-**当前版本：v1.0.0** · [发布记录](https://github.com/dodokeke/dsh-voice-studio/releases) · MIT
+**当前版本：v1.0.0** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-voice-studio/releases) · MIT
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai) 用的语音朗读插件：把助手的回复读出来，
 按句子判断语气，**边合成边播放**——第一句合成完就出声，不用等整段。
@@ -71,6 +71,10 @@ Set-Content "$env:USERPROFILE\.dsh-voice\breeze.key" "你的key" -NoNewline
 - 只支持桌面版（Windows / macOS / Linux），不支持纯 Web 部署
 - 音色目录来自你自己的账号，别人的音色 ID 对你无效
 
+## 更新记录
+
+每个版本具体改了什么，见 [CHANGELOG.md](CHANGELOG.md)；只想看版本列表可以点
+[Releases](https://github.com/dodokeke/dsh-voice-studio/releases)。
 ## 目录结构
 
 ```
