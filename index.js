@@ -49,9 +49,24 @@ const SAFE_SPEEDS = new Set([1, 2, 3, 5])
 const MAX_CHARS = 6000
 /** The keyless fallback takes the text in a query string, so it stays short. */
 const BAIDU_MAX_CHARS = 1000
+/**
+ * How long one read-aloud should last. Speech runs about 4.4 Chinese
+ * characters per second in practice (measured), so a second budget is the
+ * honest way to keep the clip — and the synthesis wait — bounded.
+ * 0 means "read the whole reply".
+ */
+const DEFAULT_MAX_SECONDS = 30
+const CHARS_PER_SECOND = 4.4
 const CACHE_LIMIT = 24
 /** Upper bound for one cached reply (bytes); longer takes are simply not cached. */
 const CACHE_BYTES = 1_500_000
+
+/** Character budget for a requested clip length; `0`/absent means no budget. */
+function budgetFor(maxSeconds) {
+  const seconds = Number(maxSeconds)
+  if (!Number.isFinite(seconds) || seconds <= 0) return MAX_CHARS
+  return Math.max(12, Math.min(MAX_CHARS, Math.round(seconds * CHARS_PER_SECOND)))
+}
 
 const cache = new Map()
 let keyState = { value: undefined, readAt: 0 }
@@ -424,6 +439,14 @@ function chunkCacheSet(key, value) {
   }
 }
 
+/** Tag a response with what the length budget did, so the client can say so. */
+function withBudget(response, truncated, budgetChars) {
+  const headers = new Headers(response.headers)
+  headers.set('x-voice-truncated', truncated ? '1' : '0')
+  headers.set('x-voice-budget-chars', String(budgetChars))
+  return new Response(response.body, { status: response.status, headers })
+}
+
 /** One mp3 response, carrying the prosody plan it was built from. */
 function audioResponse(audio, voice, plan, cacheState) {
   const headers = {
@@ -588,8 +611,12 @@ export function apply(ctx) {
       return json({ error: 'missing session', code: 'no_session' }, 400)
     }
 
-    const source = clip(cleanForSpeech(explicit ?? latestAssistantText(ctx, sessionId)))
+    const maxSeconds = url.searchParams.get('maxSeconds')
+    const budget = budgetFor(maxSeconds === null ? DEFAULT_MAX_SECONDS : maxSeconds)
+    const cleanedFull = cleanForSpeech(explicit ?? latestAssistantText(ctx, sessionId))
+    const source = clip(cleanedFull, budget)
     if (source === '') return json({ error: 'no assistant reply yet', code: 'no_reply' }, 404)
+    const truncated = source.length < cleanedFull.length
 
     const emotionOff = url.searchParams.get('emotion') === '0'
     const plan = voice.engine === 'breeze' && !emotionOff ? planSpeech(source) : []
@@ -598,7 +625,7 @@ export function apply(ctx) {
     const cacheKey = `${voice.id}\u0000${source}\u0000${planKey}`
     const cached = cache.get(cacheKey)
     if (cached !== undefined) {
-      return audioResponse(cached, voice, plan, 'hit')
+      return withBudget(audioResponse(cached, voice, plan, 'hit'), truncated, budget)
     }
 
     // Fast path: stream the take chunk by chunk. `emotion=1` opts back into the
@@ -610,7 +637,7 @@ export function apply(ctx) {
       plan.length > 0 &&
       url.searchParams.get('emotion') !== '1'
     if (wantsStream) {
-      return streamSay(plan, voice, key, cacheKey)
+      return withBudget(await streamSay(plan, voice, key, cacheKey), truncated, budget)
     }
 
     try {
@@ -634,7 +661,7 @@ export function apply(ctx) {
             : await synthesizeBaidu(clip(source, BAIDU_MAX_CHARS), voice.spd)
       }
       cacheSet(cacheKey, audio)
-      return audioResponse(audio, voice, plan, 'miss')
+      return withBudget(audioResponse(audio, voice, plan, 'miss'), truncated, budget)
     } catch (error) {
       ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
       return errorResponse(error)
@@ -664,12 +691,18 @@ export function apply(ctx) {
         const url = new URL(request.url)
         const sessionId = url.searchParams.get('session') ?? ''
         const explicit = url.searchParams.get('text')
+        const maxSeconds = url.searchParams.get('maxSeconds')
+        const budget = budgetFor(maxSeconds === null ? DEFAULT_MAX_SECONDS : maxSeconds)
         const raw = explicit ?? latestAssistantText(ctx, sessionId)
-        const cleaned = clip(cleanForSpeech(raw))
+        const cleanedFull = cleanForSpeech(raw)
+        const cleaned = clip(cleanedFull, budget)
         return json({
           found: raw !== undefined,
           rawChars: raw?.length ?? 0,
+          totalChars: cleanedFull.length,
           sentChars: cleaned.length,
+          truncated: cleaned.length < cleanedFull.length,
+          budgetChars: budget,
           text: cleaned,
         })
       },
@@ -681,9 +714,11 @@ export function apply(ctx) {
         const url = new URL(request.url)
         const sessionId = url.searchParams.get('session') ?? ''
         const explicit = url.searchParams.get('text')
+        const maxSeconds = url.searchParams.get('maxSeconds')
+        const budget = budgetFor(maxSeconds === null ? DEFAULT_MAX_SECONDS : maxSeconds)
         const raw = explicit ?? latestAssistantText(ctx, sessionId)
-        const cleaned = clip(cleanForSpeech(raw))
-        return json({ text: cleaned, chunks: planSpeech(cleaned) })
+        const cleaned = clip(cleanForSpeech(raw), budget)
+        return json({ text: cleaned, budgetChars: budget, chunks: planSpeech(cleaned) })
       },
     })
     return () => {

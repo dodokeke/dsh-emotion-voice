@@ -37,15 +37,19 @@ window.__ModuleLoader__.load({
       engineCloned: '复刻音色',
       engineFallback: '备用音色',
       noKey: '没有检测到 Breeze 密钥，当前只能使用备用音色。',
-      read: '朗读上一条',
-      readBusy: '合成中…',
+      read: '朗读',
+      readBusy: '合成中',
       readStop: '停止',
       noReply: '还没有可朗读的回复',
+      readHint: '朗读上一条回复',
       noSession: '先发一条消息再朗读',
       failed: '朗读失败',
       copied: '已保存',
       changelog: '更新记录',
       interrupted: '朗读中途中断：多半是语音额度不足，或网络断了',
+      lengthLabel: '朗读长度',
+      lengthAll: '全文',
+      lengthHint: '超过这个长度只读开头，避免一次合成等太久。',
     }
     const EN = {
       title: 'Voice',
@@ -64,15 +68,19 @@ window.__ModuleLoader__.load({
       engineCloned: 'Cloned',
       engineFallback: 'Fallback',
       noKey: 'No Breeze key found; only fallback presets are available.',
-      read: 'Read last reply',
-      readBusy: 'Synthesizing…',
+      read: 'Read',
+      readBusy: 'Synthesizing',
       readStop: 'Stop',
       noReply: 'No reply to read yet',
+      readHint: 'Read the last reply aloud',
       noSession: 'Send a message first',
       failed: 'Playback failed',
       copied: 'Saved',
       changelog: 'Changelog',
       interrupted: 'Playback stopped early: usually out of TTS credits or a dropped connection',
+      lengthLabel: 'Clip length',
+      lengthAll: 'Full text',
+      lengthHint: 'Longer replies are read from the start only, so one take never runs too long.',
     }
 
     let dict = ZH
@@ -149,6 +157,31 @@ window.__ModuleLoader__.load({
     }
     /** 播放参数：默认流式；勾选情感润色才走整段润色（较慢）。 */
     const modeQuery = (emotion) => (emotion ? '&emotion=1' : '&stream=1')
+
+    /** 朗读长度：按「音频秒数」限制，0 表示全文。默认 30 秒。 */
+    const LENGTH_KEY = 'dsh-voice.maxSeconds'
+    const LENGTH_OPTIONS = [5, 15, 30, 0]
+    const DEFAULT_LENGTH = 30
+    const readLength = () => {
+      try {
+        const raw = localStorage.getItem(LENGTH_KEY)
+        if (raw === null) return DEFAULT_LENGTH
+        const value = Number(raw)
+        return LENGTH_OPTIONS.includes(value) ? value : DEFAULT_LENGTH
+      } catch {
+        return DEFAULT_LENGTH
+      }
+    }
+    const writeLength = (value) => {
+      try {
+        localStorage.setItem(LENGTH_KEY, String(value))
+      } catch {
+        // storage may be unavailable; the choice still applies this session
+      }
+    }
+    /** 选「全文」时显式传 0；省略参数会被服务端当成默认 30 秒。 */
+    const lengthQuery = (seconds) => `&maxSeconds=${seconds}`
+    const lengthLabel = (seconds) => (seconds === 0 ? t('lengthAll') : `${seconds} 秒`)
 
     let catalogPromise = null
     const loadCatalog = () => {
@@ -374,6 +407,7 @@ window.__ModuleLoader__.load({
         setStatus('idle')
       }, [player.interrupted])
       const [emotion, setEmotion] = useState(readEmotion)
+      const [length, setLength] = useState(readLength)
 
       useEffect(() => {
         let alive = true
@@ -401,7 +435,8 @@ window.__ModuleLoader__.load({
           const url =
             `/dsh-voice/say?text=${encodeURIComponent(PREVIEW_TEXT)}` +
             (current === '' ? '' : `&voice=${encodeURIComponent(current)}`) +
-            modeQuery(emotion)
+            modeQuery(emotion) +
+            lengthQuery(length)
           await player.playUrl(url, preset?.rate)
           setStatus('playing')
         } catch (error) {
@@ -501,6 +536,32 @@ window.__ModuleLoader__.load({
               },
             }),
             '情感润色（整段润色后再播，更慢）',
+          ),
+          h(
+            'div',
+            { style: surfaces.field },
+            h('label', { style: surfaces.fieldLabel, htmlFor: 'dsh-voice-length' }, t('lengthLabel')),
+            h(
+              'select',
+              {
+                id: 'dsh-voice-length',
+                value: String(length),
+                onChange: (event) => {
+                  const next = Number(event.target.value)
+                  setLength(next)
+                  writeLength(next)
+                  if (busy) {
+                    player.stop()
+                    setStatus('idle')
+                  }
+                },
+                style: surfaces.select,
+              },
+              LENGTH_OPTIONS.map((option) =>
+                h('option', { key: option, value: String(option) }, lengthLabel(option)),
+              ),
+            ),
+            h('div', { style: surfaces.meta }, t('lengthHint')),
           ),
           preset?.description
             ? h('div', { style: surfaces.meta }, String(preset.description))
@@ -630,7 +691,8 @@ window.__ModuleLoader__.load({
           const url =
             `/dsh-voice/say?session=${encodeURIComponent(sessionId)}` +
             (current === '' ? '' : `&voice=${encodeURIComponent(current)}`) +
-            modeQuery(readEmotion())
+            modeQuery(readEmotion()) +
+            lengthQuery(readLength())
           await player.playUrl(url, preset?.rate)
           setStatus('playing')
         } catch (error) {
@@ -649,20 +711,83 @@ window.__ModuleLoader__.load({
 
       const label =
         status === 'loading' ? t('readBusy') : status === 'playing' ? t('readStop') : t('read')
-      const hint = notice !== '' ? notice : preset ? `${label} · ${String(preset.name ?? preset.id)}` : label
+      const voiceName = preset ? String(preset.name ?? preset.id) : '-'
+      const hint =
+        notice !== ''
+          ? notice
+          : `${t('readHint')} · ${voiceName} · ${lengthLabel(readLength())}`
+      const state = status === 'loading' ? 'loading' : status === 'playing' ? 'playing' : 'idle'
+      const hasSession = typeof sessionId === 'string' && sessionId !== ''
+      // 合成中 / 播放中把喇叭换成跳动的三根柱子，一眼看出状态
+      const glyph =
+        state === 'playing' || state === 'loading'
+          ? h('span', { className: 'dsv-bars' }, h('i'), h('i'), h('i'))
+          : h(SpeakerIcon, { size: 13, active: false })
 
       return h(
         'button',
         {
           type: 'button',
           onClick: read,
-          style: { ...surfaces.pill, height: 24, padding: '0 9px' },
+          className: 'dsv-btn',
+          'data-state': state,
+          'data-dim': hasSession ? '0' : '1',
           title: hint,
           'aria-label': label,
         },
-        h(SpeakerIcon, { size: 13 }),
-        h('span', { style: { fontSize: 12 } }, label),
+        glyph,
+        h('span', null, label),
       )
+    }
+
+    /** 朗读按钮的样式：一次注入，用 data-state 驱动各种状态。 */
+    const STYLE_ID = 'dsh-voice-style'
+    const STYLE_TEXT = `
+.dsv-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 12px; line-height: 1;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, border-color .16s ease,
+              box-shadow .16s ease, transform .12s ease;
+}
+.dsv-btn:hover {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent);
+}
+.dsv-btn:active { transform: translateY(1px); }
+.dsv-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsv-btn[data-dim='1'] { opacity: .55; }
+.dsv-btn[data-dim='1']:hover { opacity: .8; }
+.dsv-btn[data-state='playing'] {
+  color: var(--dsw-alias-brand-primary);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+}
+.dsv-bars { display: inline-flex; align-items: center; gap: 2.5px; height: 13px; }
+.dsv-bars i { display: block; width: 3px; height: 40%; border-radius: 1.5px; background: currentColor; }
+.dsv-btn[data-state='loading'] .dsv-bars i { animation: dsv-breathe 1.15s ease-in-out infinite; }
+.dsv-btn[data-state='playing'] .dsv-bars i { animation: dsv-eq .85s ease-in-out infinite; }
+.dsv-btn[data-state='playing'] .dsv-bars i:nth-child(2) { animation-delay: .14s; }
+.dsv-btn[data-state='playing'] .dsv-bars i:nth-child(3) { animation-delay: .28s; }
+@keyframes dsv-eq { 0%, 100% { height: 30%; } 50% { height: 100%; } }
+@keyframes dsv-breathe { 0%, 100% { height: 25%; opacity: .55; } 50% { height: 70%; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dsv-btn[data-state='playing'] .dsv-bars i,
+  .dsv-btn[data-state='loading'] .dsv-bars i { animation: none; height: 60%; }
+}
+`
+    const ensureStyle = () => {
+      if (typeof document === 'undefined' || document.getElementById(STYLE_ID) !== null) return
+      const tag = document.createElement('style')
+      tag.id = STYLE_ID
+      tag.textContent = STYLE_TEXT
+      document.head.appendChild(tag)
     }
 
     const SECTION_ID = 'voice'
@@ -683,6 +808,7 @@ window.__ModuleLoader__.load({
           // 没有 locale 服务时退回中文，功能不受影响
           translate = (key) => dict[key] ?? key
         }
+        ensureStyle()
 
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register(
