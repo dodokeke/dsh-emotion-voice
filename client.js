@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
       noSession: '先发一条消息再朗读',
       failed: '朗读失败',
       copied: '已保存',
+      changelog: '更新记录',
     }
     const EN = {
       title: 'Voice',
@@ -69,12 +70,29 @@ window.__ModuleLoader__.load({
       noSession: 'Send a message first',
       failed: 'Playback failed',
       copied: 'Saved',
+      changelog: 'Changelog',
     }
 
     let dict = ZH
-    const t = (key) => dict[key] ?? key
+    /** 词典交给 locale 服务托管：跟随界面语言，找不到就退回中文。 */
+    let translate = (key) => dict[key] ?? key
+    const localeListeners = new Set()
+    const t = (key) => translate(key)
+    /** 切换语言时让已经挂载的组件重渲染一次。 */
+    const useLocaleTick = () => {
+      const [, bump] = useState(0)
+      useEffect(() => {
+        const fn = () => bump((n) => n + 1)
+        localeListeners.add(fn)
+        return () => {
+          localeListeners.delete(fn)
+        }
+      }, [])
+    }
 
     const PREF_KEY = 'dsh-voice.voice'
+    const VERSION = '1.0.1'
+    const CHANGELOG_URL = 'https://github.com/dodokeke/dsh-voice-studio/blob/main/CHANGELOG.md'
     const PREVIEW_TEXT = '你好，这是当前音色的试听效果，用来听听它的音质和语气。'
 
     let savedVoice = null
@@ -328,6 +346,7 @@ window.__ModuleLoader__.load({
     }
 
     function VoiceSettings() {
+      useLocaleTick()
       const [catalog, setCatalog] = useState(null)
       const [status, setStatus] = useState('idle')
       const [notice, setNotice] = useState('')
@@ -531,12 +550,28 @@ window.__ModuleLoader__.load({
             h('span', { style: surfaces.meta }, t('customHint')),
           ),
         ),
+        h(
+          'div',
+          { style: { ...surfaces.meta, paddingTop: 6, borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+          h(
+            'a',
+            {
+              href: CHANGELOG_URL,
+              target: '_blank',
+              rel: 'noreferrer',
+              style: { color: 'inherit', textDecoration: 'none' },
+              title: t('changelog'),
+            },
+            `dsh-voice-studio ${VERSION} · ${t('changelog')}`,
+          ),
+        ),
         catalog !== null && catalog.hasKey === false ? h('div', { style: surfaces.meta }, t('noKey')) : null,
         notice !== '' ? h('div', { style: surfaces.error }, notice) : null,
       )
     }
 
     function VoiceDock(props) {
+      useLocaleTick()
       const sessionId = props.sessionId
       const [catalog, setCatalog] = useState(null)
       const [status, setStatus] = useState('idle')
@@ -619,10 +654,15 @@ window.__ModuleLoader__.load({
         // en-US，跟着走就整页英文（"Voice" / "Read last reply"），这里不跟随。
         try {
           ctx.locale.register('dsh-voice', { 'zh-CN': ZH, 'en-US': EN })
+          // 跟随界面语言：中文出中文，英文出英文（bind 在调用时读当前语言）。
+          translate = ctx.locale.bind('dsh-voice')
+          ctx.locale.subscribe(() => {
+            for (const fn of localeListeners) fn()
+          })
         } catch {
-          // 没有 locale 服务也不影响出中文
+          // 没有 locale 服务时退回中文，功能不受影响
+          translate = (key) => dict[key] ?? key
         }
-        dict = ZH
 
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register(

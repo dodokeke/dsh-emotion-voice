@@ -61,7 +61,9 @@ export function extractDirection(text) {
 
 const SPEED_MIN = 0.7
 const SPEED_MAX = 1.2
-const MAX_CHUNKS = 5
+/** Longest single take: keeps the first audio early and each request small. */
+const MAX_CHUNK_CHARS = 120
+const MAX_CHUNKS = 30
 const SAMPLE_RATE = 24000
 
 const FFMPEG_CANDIDATES = [process.env.FFMPEG_PATH, 'ffmpeg']
@@ -136,6 +138,39 @@ export function emotionOf(sentence) {
   return 'neutral'
 }
 
+/** Split one over-long sentence at clause punctuation, then hard-cut.
+ *  Long replies used to be truncated outright; cutting them into takes keeps
+ *  the whole text (and keeps every single request small). */
+export function splitLong(text) {
+  const source = String(text)
+  if ([...source].length <= MAX_CHUNK_CHARS) return [source]
+
+  const pieces = []
+  let current = ''
+  for (const ch of source) {
+    current += ch
+    if ([...current].length >= MAX_CHUNK_CHARS && /[，、；,;：:]/.test(ch)) {
+      pieces.push(current)
+      current = ''
+    }
+  }
+  if (current !== '') pieces.push(current)
+
+  const out = []
+  for (const piece of pieces) {
+    const chars = [...piece]
+    if (chars.length <= MAX_CHUNK_CHARS) {
+      out.push(piece)
+      continue
+    }
+    // No clause punctuation at all: cut on the cap so it still speaks.
+    for (let i = 0; i < chars.length; i += MAX_CHUNK_CHARS) {
+      out.push(chars.slice(i, i + MAX_CHUNK_CHARS).join(''))
+    }
+  }
+  return out
+}
+
 /** Split into sentence-sized chunks small enough to keep their own prosody. */
 export function planSpeech(rawText) {
   const directed = extractDirection(rawText)
@@ -148,23 +183,28 @@ export function planSpeech(rawText) {
   for (const sentence of sentences) {
     const last = merged[merged.length - 1]
     // Very short closers ("好的。") ride with their predecessor.
-    if (last !== undefined && [...sentence].length < 5) {
+    if (last !== undefined && [...sentence].length < 5 && [...last.text].length < MAX_CHUNK_CHARS) {
       last.text += sentence
       continue
     }
-    merged.push({
-      text: sentence,
-      // An explicit stage direction outranks punctuation heuristics.
-      emotion: directed.forced ?? emotionOf(sentence),
-    })
+    // One sentence can still be far too long for a single take: cut it at
+    // clause punctuation so a paragraph without full stops stays speakable.
+    const emotion = directed.forced ?? emotionOf(sentence)
+    for (const piece of splitLong(sentence)) {
+      merged.push({ text: piece, emotion })
+    }
   }
   if (merged.length === 0) return []
 
-  // Adjacent chunks with the same emotion become one request.
+  // Adjacent chunks with the same emotion become one request, up to the cap.
   const chunks = []
   for (const item of merged) {
     const last = chunks[chunks.length - 1]
-    if (last !== undefined && last.emotion === item.emotion) {
+    if (
+      last !== undefined &&
+      last.emotion === item.emotion &&
+      [...last.text].length + [...item.text].length <= MAX_CHUNK_CHARS
+    ) {
       last.text += item.text
       continue
     }

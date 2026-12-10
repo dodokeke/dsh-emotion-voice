@@ -45,8 +45,13 @@ const BAIDU_PRESETS = [
 
 /** Upstream accepts only 1, 2, 3, 5 (4, 6, 7 flake; 8+ answer non-audio). */
 const SAFE_SPEEDS = new Set([1, 2, 3, 5])
-const MAX_CHARS = 400
+/** Safety valve only: the whole reply is spoken, sentence by sentence. */
+const MAX_CHARS = 6000
+/** The keyless fallback takes the text in a query string, so it stays short. */
+const BAIDU_MAX_CHARS = 1000
 const CACHE_LIMIT = 24
+/** Upper bound for one cached reply (bytes); longer takes are simply not cached. */
+const CACHE_BYTES = 1_500_000
 
 const cache = new Map()
 let keyState = { value: undefined, readAt: 0 }
@@ -463,11 +468,13 @@ export function apply(ctx) {
           controller.enqueue(new Uint8Array(first.value))
           for await (const piece of chunks) {
             controller.enqueue(new Uint8Array(piece))
-            collected.push(piece)
+            // Only keep a bounded copy for the replay cache: a very long reply
+            // must not pin its whole audio in memory.
+            if (total <= CACHE_BYTES) collected.push(piece)
             total += piece.length
           }
           // Replaying the same reply should cost nothing next time.
-          if (total >= 512 && total <= 1_500_000) cacheSet(cacheKey, Buffer.concat(collected))
+          if (total >= 512 && total <= CACHE_BYTES) cacheSet(cacheKey, Buffer.concat(collected))
         } catch (error) {
           ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
           try {
@@ -558,12 +565,21 @@ export function apply(ctx) {
       let audio
       // A single chunk still needs the shaping pass: pitch and pause are applied
       // there, and a short emotional line is usually exactly one chunk.
-      if (plan.length > 0) audio = await synthesizeWithProsody(plan, voice.id, key)
+      if (plan.length > 0) {
+        try {
+          audio = await synthesizeWithProsody(plan, voice.id, key)
+        } catch (error) {
+          // Shaping is a nicety: a failed ffmpeg pass must not swallow the reply.
+          // Fall through to one plain take so the user still hears it.
+          ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
+          audio = undefined
+        }
+      }
       if (audio === undefined) {
         audio =
           voice.engine === 'breeze'
             ? await synthesizeBreeze(source, voice.id, key)
-            : await synthesizeBaidu(source, voice.spd)
+            : await synthesizeBaidu(clip(source, BAIDU_MAX_CHARS), voice.spd)
       }
       cacheSet(cacheKey, audio)
       return audioResponse(audio, voice, plan, 'miss')
