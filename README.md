@@ -1,6 +1,6 @@
 # dsh-emotion-voice
 
-**当前版本：v1.0.4** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-emotion-voice/releases) · MIT
+**当前版本：v1.0.5** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-emotion-voice/releases) · MIT
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai) 用的语音朗读插件：把助手的回复读出来，
 按句子判断语气，**边合成边播放**——第一句合成完就出声，不用等整段。
@@ -22,6 +22,16 @@
 ## 安装
 
 需要 DeepSeek Harness 桌面版（0.2.2 及以上测试通过）。
+
+**方式一：npm**
+
+```bash
+npm install dsh-emotion-voice
+```
+
+装好后把 `node_modules/dsh-emotion-voice` 这个目录通过 **添加插件** 加入 DSH。
+
+**方式二：从仓库克隆**
 
 ```bash
 git clone https://github.com/dodokeke/dsh-emotion-voice.git

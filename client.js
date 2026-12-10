@@ -101,7 +101,7 @@ window.__ModuleLoader__.load({
     }
 
     const PREF_KEY = 'dsh-voice.voice'
-    const VERSION = '1.0.4'
+    const VERSION = '1.0.5'
     const CHANGELOG_URL = 'https://github.com/dodokeke/dsh-emotion-voice/blob/main/CHANGELOG.md'
     const PREVIEW_TEXT = '你好，这是当前音色的试听效果，用来听听它的音质和语气。'
 
