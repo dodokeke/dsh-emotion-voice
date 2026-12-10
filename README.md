@@ -1,6 +1,6 @@
-# dsh-voice-studio
+# dsh-emotion-voice
 
-**当前版本：v1.0.3** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-voice-studio/releases) · MIT
+**当前版本：v1.0.4** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-emotion-voice/releases) · MIT
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai) 用的语音朗读插件：把助手的回复读出来，
 按句子判断语气，**边合成边播放**——第一句合成完就出声，不用等整段。
@@ -24,10 +24,10 @@
 需要 DeepSeek Harness 桌面版（0.2.2 及以上测试通过）。
 
 ```bash
-git clone https://github.com/dodokeke/dsh-voice-studio.git
+git clone https://github.com/dodokeke/dsh-emotion-voice.git
 ```
 
-打开 DSH → **插件** → **添加插件** → 选择刚克隆下来的 `dsh-voice-studio` 文件夹。
+打开 DSH → **插件** → **添加插件** → 选择刚克隆下来的 `dsh-emotion-voice` 文件夹。
 
 装好后到 **设置 → 语音音色** 选音色，点「试听」即可。
 
@@ -77,7 +77,7 @@ Set-Content "$env:USERPROFILE\.dsh-voice\breeze.key" "你的key" -NoNewline
 ## 更新记录
 
 每个版本具体改了什么，见 [CHANGELOG.md](CHANGELOG.md)；只想看版本列表可以点
-[Releases](https://github.com/dodokeke/dsh-voice-studio/releases)。
+[Releases](https://github.com/dodokeke/dsh-emotion-voice/releases)。
 ## 目录结构
 
 ```

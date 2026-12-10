@@ -101,8 +101,8 @@ window.__ModuleLoader__.load({
     }
 
     const PREF_KEY = 'dsh-voice.voice'
-    const VERSION = '1.0.1'
-    const CHANGELOG_URL = 'https://github.com/dodokeke/dsh-voice-studio/blob/main/CHANGELOG.md'
+    const VERSION = '1.0.4'
+    const CHANGELOG_URL = 'https://github.com/dodokeke/dsh-emotion-voice/blob/main/CHANGELOG.md'
     const PREVIEW_TEXT = '你好，这是当前音色的试听效果，用来听听它的音质和语气。'
 
     let savedVoice = null
@@ -643,7 +643,7 @@ window.__ModuleLoader__.load({
               style: { color: 'inherit', textDecoration: 'none' },
               title: t('changelog'),
             },
-            `dsh-voice-studio ${VERSION} · ${t('changelog')}`,
+            `dsh-emotion-voice ${VERSION} · ${t('changelog')}`,
           ),
         ),
         catalog !== null && catalog.hasKey === false ? h('div', { style: surfaces.meta }, t('noKey')) : null,
