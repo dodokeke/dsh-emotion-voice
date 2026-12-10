@@ -133,12 +133,39 @@ function cleanForSpeech(raw) {
   text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
   text = text.replace(/https?:\/\/\S+/g, ' ')
   text = text.replace(/^\s{0,3}#{1,6}\s*/gm, '')
+  // A table's separator row (`|---|---|`) is pure noise and would be sent as a
+  // paid-for request that says nothing.
+  text = text.replace(/^[ \t]*\|?[ \t:|-]{3,}\|?[ \t]*$/gm, '')
   text = text.replace(/^\s{0,3}[-*+>]\s+/gm, '')
   text = text.replace(/[*_~]{1,3}/g, '')
   text = text.replace(/\|/g, ' ')
   text = text.replace(/[ \t]+/g, ' ')
+  // Anything left that has no letters or digits is unspoken symbol soup.
+  text = text
+    .split('\n')
+    .filter((line) => /[\p{L}\p{N}]/u.test(line))
+    .join('\n')
   text = text.replace(/\n{2,}/g, '\n')
   return text.trim()
+}
+
+/** Turn an upstream failure into something a person can act on. */
+function errorResponse(error) {
+  const status = Number(error?.status ?? 0)
+  if (status === 402) {
+    return json({ error: '语音额度不足：请到 Breeze 后台充值，或等额度重置', code: 'no_credits' }, 402)
+  }
+  if (status === 401) {
+    return json({ error: 'Breeze API Key 无效或已过期，请检查配置', code: 'bad_key' }, 401)
+  }
+  if (status === 429) {
+    return json({ error: '云端并发/频率限制中，请稍后再试', code: 'busy' }, 429)
+  }
+  const message = String(error?.message ?? error)
+  if (/insufficient credits/i.test(message)) {
+    return json({ error: '语音额度不足：请到 Breeze 后台充值，或等额度重置', code: 'no_credits' }, 402)
+  }
+  return json({ error: message, code: 'tts_failed' }, 502)
 }
 
 /** The latest assistant text in one live session. */
@@ -269,13 +296,15 @@ async function openBreezeStream(text, voiceId, key, speed = 1) {
  * streaming, so the engine works on it during playback instead of after it.
  * Cached chunks are yielded whole and cost nothing.
  */
-async function* sayChunks(plan, voiceId, key) {
+async function* sayChunks(plan, voiceId, key, onError) {
   const keyOf = (chunk) => `${voiceId}\u0000${chunk.speed.toFixed(2)}\u0000${chunk.text}`
   // One chunk ahead: two takes in flight at most. The plan rejects bursts
   // beyond that, and openBreezeStream already backs off on a 429.
   const LOOKAHEAD = 2
   const opened = new Map()
   let openedUpTo = 0
+  let produced = 0
+  let lastError
 
   const prefetch = (index) => {
     while (openedUpTo < plan.length && openedUpTo <= index + LOOKAHEAD - 1) {
@@ -308,19 +337,40 @@ async function* sayChunks(plan, voiceId, key) {
     const pending = opened.get(index)
     opened.delete(index)
     const settled = pending === undefined ? undefined : await pending
-    const response =
-      settled?.response ??
-      (await openBreezeStream(chunk.text, voiceId, key, chunk.speed))
+
+    let response = settled?.response
+    if (response === undefined) {
+      try {
+        response = await openBreezeStream(chunk.text, voiceId, key, chunk.speed)
+      } catch (error) {
+        // One failed take must not silence the rest of the reply, but it must
+        // still be reported if nothing at all worked.
+        lastError = error
+        onError?.(error, chunk)
+        continue
+      }
+    }
 
     const collected = []
-    for await (const piece of response.body) {
-      const buffer = Buffer.from(piece)
-      collected.push(buffer)
-      yield buffer
+    try {
+      for await (const piece of response.body) {
+        const buffer = Buffer.from(piece)
+        collected.push(buffer)
+        yield buffer
+      }
+    } catch (error) {
+      // The body died mid-chunk: keep whatever already reached the player.
+      lastError = error
+      onError?.(error, chunk)
     }
     const whole = Buffer.concat(collected)
-    if (whole.length >= 512) chunkCacheSet(keyOf(chunk), whole)
+    if (whole.length >= 512) {
+      chunkCacheSet(keyOf(chunk), whole)
+      produced += 1
+    }
   }
+  // Nothing worked: surface the real reason (402 credits, 401 key, …).
+  if (produced === 0 && lastError !== undefined) throw lastError
 }
 
 /** Synthesize a keyless fallback preset; returns an mp3 Buffer. */
@@ -443,16 +493,18 @@ export function apply(ctx) {
    * speed and skips the local pitch/pause pass.
    */
   async function streamSay(plan, voice, key, cacheKey) {
-    const chunks = sayChunks(plan, voice.id, key)
+    const chunks = sayChunks(plan, voice.id, key, (error) => {
+      ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
+    })
     let first
     try {
       first = await chunks.next()
     } catch (error) {
       ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
-      return json({ error: String(error?.message ?? error), code: 'tts_failed' }, 502)
+      return errorResponse(error)
     }
     if (first.done || first.value === undefined) {
-      return json({ error: 'empty take', code: 'tts_failed' }, 502)
+      return errorResponse(new Error('every segment failed'))
     }
 
     const collected = [first.value]
@@ -585,7 +637,7 @@ export function apply(ctx) {
       return audioResponse(audio, voice, plan, 'miss')
     } catch (error) {
       ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
-      return json({ error: String(error?.message ?? error), code: 'tts_failed' }, 502)
+      return errorResponse(error)
     }
   }
 

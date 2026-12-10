@@ -45,6 +45,7 @@ window.__ModuleLoader__.load({
       failed: '朗读失败',
       copied: '已保存',
       changelog: '更新记录',
+      interrupted: '朗读中途中断：多半是语音额度不足，或网络断了',
     }
     const EN = {
       title: 'Voice',
@@ -71,6 +72,7 @@ window.__ModuleLoader__.load({
       failed: 'Playback failed',
       copied: 'Saved',
       changelog: 'Changelog',
+      interrupted: 'Playback stopped early: usually out of TTS credits or a dropped connection',
     }
 
     let dict = ZH
@@ -268,6 +270,7 @@ window.__ModuleLoader__.load({
       const audioRef = useRef(null)
       const urlRef = useRef(null)
       const [playing, setPlaying] = useState(false)
+      const [interrupted, setInterrupted] = useState(false)
 
       const stop = () => {
         const audio = audioRef.current
@@ -290,6 +293,7 @@ window.__ModuleLoader__.load({
        */
       const playUrl = (url, rate) =>
         new Promise((resolve, reject) => {
+          setInterrupted(false)
           stop()
           const audio = new Audio(url)
           audioRef.current = audio
@@ -301,6 +305,7 @@ window.__ModuleLoader__.load({
             audio.webkitPreservesPitch = false
           }
           let settled = false
+          let started = false
           const fail = async () => {
             if (settled) return
             settled = true
@@ -326,6 +331,14 @@ window.__ModuleLoader__.load({
           }
           audio.onended = () => stop()
           audio.onerror = () => {
+            if (settled && started) {
+              // Already sounding then stopped: the stream failed mid-way
+              // (credits ran out or the connection dropped). Say so instead of
+              // going silent.
+              setInterrupted(true)
+              stop()
+              return
+            }
             void fail()
           }
           audio
@@ -333,6 +346,7 @@ window.__ModuleLoader__.load({
             .then(() => {
               if (settled) return
               settled = true
+              started = true
               setPlaying(true)
               resolve()
             })
@@ -342,7 +356,7 @@ window.__ModuleLoader__.load({
         })
 
       useEffect(() => () => stop(), [])
-      return { playUrl, stop, playing }
+      return { playUrl, stop, playing, interrupted }
     }
 
     function VoiceSettings() {
@@ -353,6 +367,12 @@ window.__ModuleLoader__.load({
       const [customText, setCustomText] = useState('')
       const saved = useSavedVoice()
       const player = usePlayer()
+      // 流中途断掉时把原因说出来，别让用户以为卡住了
+      useEffect(() => {
+        if (!player.interrupted) return
+        setNotice(t('interrupted'))
+        setStatus('idle')
+      }, [player.interrupted])
       const [emotion, setEmotion] = useState(readEmotion)
 
       useEffect(() => {

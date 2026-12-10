@@ -1,6 +1,6 @@
 # dsh-voice-studio
 
-**当前版本：v1.0.1** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-voice-studio/releases) · MIT
+**当前版本：v1.0.2** · [更新记录](CHANGELOG.md) · [发布记录](https://github.com/dodokeke/dsh-voice-studio/releases) · MIT
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai) 用的语音朗读插件：把助手的回复读出来，
 按句子判断语气，**边合成边播放**——第一句合成完就出声，不用等整段。
