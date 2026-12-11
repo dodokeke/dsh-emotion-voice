@@ -1,6 +1,6 @@
 {
   "name": "dsh-emotion-voice",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "module",
   "description": "Streaming text-to-speech for DeepSeek Harness: sentence-level emotion, switchable cloud voices, playback that starts on the first sentence.",
   "license": "MIT",
