@@ -21,6 +21,9 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
+      - name: upgrade npm (trusted publishing needs 11.5+)
+        run: npm install -g npm@latest
+
       - name: run tests
         run: npm test
 
