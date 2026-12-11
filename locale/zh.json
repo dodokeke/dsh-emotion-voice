@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "语音音色",
-    "description": "用云端语音合成朗读助手回复，并可切换音色预设。"
+    "description": "用云端语音合成朗读助手回复，支持句子级语气、可调朗读长度与流式播放，并可切换音色预设。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

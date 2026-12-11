@@ -16,11 +16,23 @@
  * so the client only names a session and a voice.
  */
 
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { planSpeech, shapeProsody, resolveFfmpeg } from './prosody.js'
+
+/** Single source of truth for the version: the package manifest. */
+const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8')).version ?? '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+})()
 
 const PREFIX = '/dsh-voice'
 const UA =
@@ -66,6 +78,88 @@ function budgetFor(maxSeconds) {
   const seconds = Number(maxSeconds)
   if (!Number.isFinite(seconds) || seconds <= 0) return MAX_CHARS
   return Math.max(12, Math.min(MAX_CHARS, Math.round(seconds * CHARS_PER_SECOND)))
+}
+
+const CACHE_DIR =
+  process.env.DSH_VOICE_CACHE_DIR ?? join(homedir(), '.dsh-voice', 'cache')
+/** Keep the on-disk replay cache bounded; oldest files go first. */
+const DISK_CACHE_BYTES = 200 * 1024 * 1024
+
+let cacheDirState
+
+/** Create (once) and return the cache directory, or undefined if unavailable. */
+function cacheDir() {
+  if (cacheDirState !== undefined) return cacheDirState
+  try {
+    mkdirSync(CACHE_DIR, { recursive: true })
+    cacheDirState = CACHE_DIR
+  } catch {
+    cacheDirState = null
+  }
+  return cacheDirState
+}
+
+/** Stable file name for one cacheable take. */
+function diskPath(kind, key) {
+  const dir = cacheDir()
+  if (dir === null || dir === undefined) return undefined
+  const hash = createHash('sha1').update(kind).update('\u0000').update(key).digest('hex')
+  return join(dir, `${kind}-${hash}.mp3`)
+}
+
+function diskGet(kind, key) {
+  const path = diskPath(kind, key)
+  if (path === undefined) return undefined
+  try {
+    const buffer = readFileSync(path)
+    if (buffer.length >= 512) return buffer
+  } catch {
+    // never cached, or evicted
+  }
+  return undefined
+}
+
+function diskSet(kind, key, buffer) {
+  if (buffer === undefined || buffer.length < 512 || buffer.length > CACHE_BYTES) return
+  const path = diskPath(kind, key)
+  if (path === undefined) return
+  try {
+    writeFileSync(path, buffer)
+    pruneDiskCache()
+  } catch {
+    // a full disk or a locked file must never break playback
+  }
+}
+
+let pruneAt = 0
+function pruneDiskCache() {
+  const now = Date.now()
+  if (now - pruneAt < 60_000) return
+  pruneAt = now
+  const dir = cacheDir()
+  if (dir === null || dir === undefined) return
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => name.endsWith('.mp3'))
+      .map((name) => {
+        const path = join(dir, name)
+        const info = statSync(path)
+        return { path, size: info.size, mtime: info.mtimeMs }
+      })
+      .sort((a, b) => a.mtime - b.mtime)
+    let total = files.reduce((sum, entry) => sum + entry.size, 0)
+    for (const entry of files) {
+      if (total <= DISK_CACHE_BYTES) break
+      try {
+        unlinkSync(entry.path)
+        total -= entry.size
+      } catch {
+        // skip anything we cannot remove
+      }
+    }
+  } catch {
+    // pruning is best effort
+  }
 }
 
 const cache = new Map()
@@ -343,8 +437,9 @@ async function* sayChunks(plan, voiceId, key, onError) {
     const chunk = plan[index]
     prefetch(index)
 
-    const hit = chunkCache.get(keyOf(chunk))
+    const hit = chunkCache.get(keyOf(chunk)) ?? diskGet('chunk', keyOf(chunk))
     if (hit !== undefined) {
+      chunkCacheSet(keyOf(chunk), hit)
       yield hit
       continue
     }
@@ -381,6 +476,7 @@ async function* sayChunks(plan, voiceId, key, onError) {
     const whole = Buffer.concat(collected)
     if (whole.length >= 512) {
       chunkCacheSet(keyOf(chunk), whole)
+      diskSet('chunk', keyOf(chunk), whole)
       produced += 1
     }
   }
@@ -549,7 +645,11 @@ export function apply(ctx) {
             total += piece.length
           }
           // Replaying the same reply should cost nothing next time.
-          if (total >= 512 && total <= CACHE_BYTES) cacheSet(cacheKey, Buffer.concat(collected))
+          if (total >= 512 && total <= CACHE_BYTES) {
+            const whole = Buffer.concat(collected)
+            cacheSet(cacheKey, whole)
+            diskSet('answer', cacheKey, whole)
+          }
         } catch (error) {
           ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
           try {
@@ -623,8 +723,9 @@ export function apply(ctx) {
     const planKey = plan.map((chunk) => chunk.emotion).join('+')
 
     const cacheKey = `${voice.id}\u0000${source}\u0000${planKey}`
-    const cached = cache.get(cacheKey)
+    const cached = cache.get(cacheKey) ?? diskGet('answer', cacheKey)
     if (cached !== undefined) {
+      cacheSet(cacheKey, cached)
       return withBudget(audioResponse(cached, voice, plan, 'hit'), truncated, budget)
     }
 
@@ -661,6 +762,7 @@ export function apply(ctx) {
             : await synthesizeBaidu(clip(source, BAIDU_MAX_CHARS), voice.spd)
       }
       cacheSet(cacheKey, audio)
+      diskSet('answer', cacheKey, audio)
       return withBudget(audioResponse(audio, voice, plan, 'miss'), truncated, budget)
     } catch (error) {
       ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
@@ -674,6 +776,11 @@ export function apply(ctx) {
       path: `${PREFIX}/voices`,
       resource: async () => json(await catalog()),
     })
+    const disposeVersion = ctx.webServer.register({
+      kind: 'exact',
+      path: `${PREFIX}/version`,
+      resource: () => json({ name: 'dsh-emotion-voice', version: VERSION }),
+    })
     const disposeSay = ctx.webServer.register({
       kind: 'exact',
       path: `${PREFIX}/say`,
@@ -682,7 +789,7 @@ export function apply(ctx) {
     const disposeHealth = ctx.webServer.register({
       kind: 'exact',
       path: `${PREFIX}/health`,
-      resource: async () => json({ ok: true, ...(await catalog()) }),
+      resource: async () => json({ ok: true, version: VERSION, ...(await catalog()) }),
     })
     const disposeText = ctx.webServer.register({
       kind: 'exact',
@@ -722,6 +829,7 @@ export function apply(ctx) {
       },
     })
     return () => {
+      disposeVersion()
       disposeVoices()
       disposeSay()
       disposeHealth()

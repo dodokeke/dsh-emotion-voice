@@ -1,0 +1,1 @@
+![The read-aloud button (idle and playing) and the clip-length selector in settings](preview.svg)

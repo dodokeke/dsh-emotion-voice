@@ -101,8 +101,22 @@ window.__ModuleLoader__.load({
     }
 
     const PREF_KEY = 'dsh-voice.voice'
-    const VERSION = '1.0.5'
     const CHANGELOG_URL = 'https://github.com/dodokeke/dsh-emotion-voice/blob/main/CHANGELOG.md'
+
+    /** 版本号只有一个来源（package.json），客户端向宿主读，避免两处手改不同步。 */
+    let versionPromise = null
+    const loadVersion = () => {
+      if (versionPromise === null) {
+        versionPromise = fetch('/dsh-voice/version')
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => (typeof data?.version === 'string' ? data.version : ''))
+          .catch(() => {
+            versionPromise = null
+            return ''
+          })
+      }
+      return versionPromise
+    }
     const PREVIEW_TEXT = '你好，这是当前音色的试听效果，用来听听它的音质和语气。'
 
     let savedVoice = null
@@ -408,11 +422,15 @@ window.__ModuleLoader__.load({
       }, [player.interrupted])
       const [emotion, setEmotion] = useState(readEmotion)
       const [length, setLength] = useState(readLength)
+      const [version, setVersion] = useState('')
 
       useEffect(() => {
         let alive = true
         loadCatalog().then((data) => {
           if (alive) setCatalog(data)
+        })
+        loadVersion().then((value) => {
+          if (alive) setVersion(value)
         })
         return () => {
           alive = false
@@ -643,7 +661,7 @@ window.__ModuleLoader__.load({
               style: { color: 'inherit', textDecoration: 'none' },
               title: t('changelog'),
             },
-            `dsh-emotion-voice ${VERSION} · ${t('changelog')}`,
+            `dsh-emotion-voice${version === '' ? '' : ` v${version}`} · ${t('changelog')}`,
           ),
         ),
         catalog !== null && catalog.hasKey === false ? h('div', { style: surfaces.meta }, t('noKey')) : null,
